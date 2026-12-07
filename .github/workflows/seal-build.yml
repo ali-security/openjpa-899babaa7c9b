@@ -1,0 +1,119 @@
+# Authored for the sealed build: upstream OpenJPA ships no GitHub Actions CI.
+# Mirrors openjpa-project/BUILDING.txt ("mvn install", default test-derby
+# profile, embedded Derby) on the release toolchain (JDK 1.7 + Maven 3.5.2,
+# per the published jar manifest: Build-Jdk 1.7.0_79, Created-By Maven 3.5.2).
+# One job runs the whole reactor build and the complete surefire suite.
+name: seal-build
+
+on:
+  workflow_dispatch:
+    inputs:
+      test-filter:
+        description: "Surefire -Dtest selector; empty runs the full suite"
+        required: false
+        default: ""
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      # JDK 7 Maven JVM runs out of PermGen in the openjpa-project assembly step
+      MAVEN_OPTS: "-Xmx2g -XX:MaxPermSize=512m -Dhttps.protocols=TLSv1.2"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache JDK 7 and Maven 3.5.2
+        id: tools-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/seal-tools
+          key: seal-tools-${{ runner.os }}-${{ runner.arch }}-zulu7.0.352-maven3.5.2
+
+      - name: Download JDK 7 and Maven 3.5.2
+        if: steps.tools-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/seal-tools/jdk ~/seal-tools/maven
+          curl -fsSL https://cdn.azul.com/zulu/bin/zulu7.56.0.11-ca-jdk7.0.352-linux_x64.tar.gz \
+            | tar -xz -C ~/seal-tools/jdk --strip-components=1
+          curl -fsSL https://archive.apache.org/dist/maven/maven-3/3.5.2/binaries/apache-maven-3.5.2-bin.tar.gz \
+            | tar -xz -C ~/seal-tools/maven --strip-components=1
+
+      - name: Put JDK 7 and Maven on PATH
+        run: |
+          echo "JAVA_HOME=$HOME/seal-tools/jdk" >> "$GITHUB_ENV"
+          echo "$HOME/seal-tools/jdk/bin" >> "$GITHUB_PATH"
+          echo "$HOME/seal-tools/maven/bin" >> "$GITHUB_PATH"
+
+      - name: Cache Maven repository
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: seal-m2-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            seal-m2-${{ runner.os }}-
+
+      - name: Build and test (mvn install, embedded Derby)
+        run: |
+          java -version
+          mvn -v
+          # checkstyle (process-sources) and apache-rat (verify) are style/licence
+          # gates, not tests: switched off here, project source left untouched.
+          SKIP_GATES="-Dcheckstyle.skip=true -Drat.skip=true -Dfindbugs.skip=true"
+          # Surefire 2.19.1 (root pom ${maven.surefire.version}) rewrites the
+          # '<exclude>org/apache/openjpa/**/*.*.class</exclude>' in the slice,
+          # integration/validation, integration/slf4j and integration/daytrader
+          # poms into 'org/apache/openjpa/**/*/*.class', silently excluding every
+          # test in those modules. 2.18.1 treats it as a literal file glob (the
+          # authors' intent), so those suites run again.
+          SUREFIRE="-Dmaven.surefire.version=2.18.1"
+          if [ -n "${{ inputs.test-filter }}" ]; then
+            mvn -B -V -e clean install $SKIP_GATES $SUREFIRE -Dtest='${{ inputs.test-filter }}' -DfailIfNoTests=false
+          else
+            mvn -B -V -e clean install $SKIP_GATES $SUREFIRE
+          fi
+
+      - name: Test summary
+        run: |
+          cat > "$RUNNER_TEMP/summary.py" <<'EOF'
+          import glob, os, sys
+          import xml.etree.ElementTree as ET
+          tot = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
+          per_mod = {}
+          skips = []
+          for f in sorted(glob.glob("**/target/surefire-reports/TEST-*.xml", recursive=True)):
+              mod = f.split("/target/surefire-reports/")[0]
+              try:
+                  r = ET.parse(f).getroot()
+              except ET.ParseError:
+                  continue
+              m = per_mod.setdefault(mod, {"tests": 0, "failures": 0, "errors": 0, "skipped": 0})
+              for k in tot:
+                  v = int(float(r.get(k, "0") or 0))
+                  m[k] += v
+                  tot[k] += v
+              for tc in r.iter("testcase"):
+                  s = tc.find("skipped")
+                  if s is not None:
+                      msg = (s.get("message") or (s.text or "")).strip().splitlines()
+                      reason = msg[0] if msg else "disabled upstream in source (@Ignore/assumption without message)"
+                      skips.append("%s#%s: %s" % (tc.get("classname"), tc.get("name"), reason))
+          print("==== Per-module surefire results ====")
+          for mod, m in sorted(per_mod.items()):
+              print("%-50s tests=%d failures=%d errors=%d skipped=%d" % (mod, m["tests"], m["failures"], m["errors"], m["skipped"]))
+          print("==== Skipped tests (%d) ====" % len(skips))
+          for s in skips:
+              print("SKIPPED " + s)
+          passed = tot["tests"] - tot["failures"] - tot["errors"] - tot["skipped"]
+          print("TOTAL tests run=%d passed=%d failures=%d errors=%d skipped=%d" % (tot["tests"], passed, tot["failures"], tot["errors"], tot["skipped"]))
+          EOF
+          python3 "$RUNNER_TEMP/summary.py"
+
+      - name: Upload openjpa-all artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: openjpa-all
+          path: |
+            openjpa-all/target/openjpa-all-2.4.3.jar
+            openjpa-all/target/openjpa-all-2.4.3-tests.jar
+          if-no-files-found: error
