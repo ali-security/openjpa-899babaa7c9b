@@ -119,6 +119,11 @@
                     <version>1.5.6</version>
                     <scope>test</scope>
                 </dependency>
+                <dependency>
+                    <groupId>commons-beanutils</groupId>
+                    <artifactId>commons-beanutils</artifactId>
+                    <scope>test</scope>
+                </dependency>
             </dependencies>
             <repositories>
                 <repository>
@@ -166,6 +171,13 @@
             <groupId>org.apache.bval</groupId>
             <artifactId>org.apache.bval.bundle</artifactId>
             <version>0.3-incubating</version>
+            <!-- commons-beanutils is provided by the active profile -->
+            <exclusions>
+                <exclusion>
+                    <groupId>commons-beanutils</groupId>
+                    <artifactId>commons-beanutils-core</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
         <dependency>
             <groupId>org.slf4j</groupId>

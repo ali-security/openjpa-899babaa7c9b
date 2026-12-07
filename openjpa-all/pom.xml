@@ -145,6 +145,17 @@
         <dependency>
             <groupId>org.apache.bval</groupId>
             <artifactId>org.apache.bval.bundle</artifactId>
+            <!--
+                commons-beanutils-core 1.8.3 (transitive from bval-core) exposes
+                the 'class' property (CVE-2014-0114) and would shadow the
+                commons-beanutils classes below in the aggregate jar.
+            -->
+            <exclusions>
+                <exclusion>
+                    <groupId>commons-beanutils</groupId>
+                    <artifactId>commons-beanutils-core</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
         <dependency>
             <groupId>commons-beanutils</groupId>
