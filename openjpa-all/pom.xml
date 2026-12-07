@@ -67,6 +67,18 @@
                     <execution>
                         <phase>none</phase>
                     </execution>
+                    <!--
+                         Tests of the bundled commons-collections classes
+                         patched in src/main/java are not published.
+                    -->
+                    <execution>
+                        <id>attach-tests</id>
+                        <configuration>
+                            <excludes>
+                                <exclude>org/**</exclude>
+                            </excludes>
+                        </configuration>
+                    </execution>
                 </executions>
             </plugin>
 
